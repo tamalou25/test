@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Firewall Rush</title>
+<meta name="claude:search" content="Jeu d'arcade où l'on joue le pare-feu d'un réseau : des paquets défilent sur quatre lignes vers un serveur et il faut cliquer sur les paquets malveillants (Telnet, SMB, SYN flood, ransomware) tout en laissant passer le trafic légitime (HTTPS, DNS, NTP). Combos, niveaux, mode expert sans couleurs, meilleur score. Style tower defense / whack-a-mole sur fond vert sombre.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: arcade nerveux, humour d'admin réseau
+   IDEA: une baie de brassage vue de face, le pare-feu est un mur qu'on garde à la main
+   PICTURE: canvas plein cadre, 4 câbles, paquets-étiquettes qui glissent vers un serveur rack
+   COLOUR and TYPE: vert forêt profond, paquets crème, accent orange alerte ; Chakra Petch + IBM Plex Sans
+   LAYOUT: titre discret + HUD en haut, jeu au centre, règles en overlay */
+:root{color-scheme:dark;--bg:#0c211c;--deep:#081814;--ink:#eaf3ee;--mute:#9fb8ad;--ok:#7fd99a;--bad:#ff7a3d;--gold:#ffd166;--line:#1d3d34}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:10px max(3vw,12px);background:var(--deep);border-bottom:1px solid var(--line)}
+h1{font:700 22px/1.05 "Chakra Petch",sans-serif;margin:0;letter-spacing:.5px}
+h1 span{color:var(--bad)}
+.hud{display:flex;flex-wrap:wrap;gap:6px 18px;margin-left:auto;font:500 15px "Chakra Petch",sans-serif}
+.hud b{color:var(--gold);font-variant-numeric:tabular-nums}
+.bar{width:110px;height:10px;background:#1c3830;border-radius:5px;overflow:hidden;align-self:center}
+.bar i{display:block;height:100%;width:100%;background:var(--ok);transition:width .2s}
+main{position:relative;flex:1}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation;cursor:crosshair}
+.ov{position:absolute;inset:0;display:grid;place-items:center;background:rgba(6,18,15,.82);padding:16px;overflow:auto}
+.ov[hidden]{display:none}
+.card{max-width:560px;width:100%;background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:24px}
+.card h2{font:700 34px/1.05 "Chakra Petch",sans-serif;margin:0 0 10px}
+.card p{margin:0 0 12px;color:var(--mute)}
+.rules{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin:14px 0 18px}
+.rules div{background:#10291f;border-radius:10px;padding:10px 12px;font-size:14px}
+.rules strong{display:block;font-family:"Chakra Petch",sans-serif;margin-bottom:4px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.gold{color:var(--gold)}
+button{font:700 18px "Chakra Petch",sans-serif;min-height:48px;padding:0 26px;border:0;border-radius:10px;background:var(--bad);color:#1a0c04;cursor:pointer}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+button.alt{background:#1f4237;color:var(--ink);margin-left:8px}
+.big{font:700 52px/1 "Chakra Petch",sans-serif;color:var(--gold);margin:8px 0}
+.small{font-size:13px;color:var(--mute)}
+@media(max-width:600px){.rules{grid-template-columns:minmax(0,1fr)}.card h2{font-size:28px}.bar{width:70px}h1{font-size:18px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Firewall <span>Rush</span></h1>
+  <div class="hud">
+    <span>Score <b id="sc">0</b></span>
+    <span>Combo <b id="co">x1</b></span>
+    <span>Niveau <b id="lv">1</b></span>
+    <span>Record <b id="hi">0</b></span>
+    <span style="display:flex;gap:6px">Intégrité <span class="bar"><i id="hp"></i></span></span>
+  </div>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+  <div class="ov" id="start">
+    <div class="card">
+      <h2>Tu es le pare-feu.</h2>
+      <p>Les paquets foncent vers ton serveur. Clique les <span class="bad">malveillants</span> pour les DROP, laisse passer le <span class="ok">trafic légitime</span>.</p>
+      <div class="rules">
+        <div><strong class="ok">À laisser passer</strong>TCP 443 HTTPS, UDP 53 DNS, TCP 80, UDP 123 NTP, TCP 587 SMTP, TCP 993 IMAPS</div>
+        <div><strong class="bad">À bloquer</strong>Telnet 23, SMB 445, RDP 3389, SYN flood, Port scan, facture.exe…</div>
+        <div><strong class="bad">Ransomware</strong>Gros paquet blindé : 3 clics pour l'abattre.</div>
+        <div><strong class="gold">Patch</strong>Clique-le : il nettoie tout l'écran.</div>
+      </div>
+      <p class="small">Faux positif (bloquer du légitime) = combo perdu. Dès le niveau 5 : mode expert, plus de couleurs, il faut lire. Touche P = pause.</p>
+      <button id="go">Lancer</button>
+    </div>
+  </div>
+  <div class="ov" id="over" hidden>
+    <div class="card">
+      <h2 id="otitle">Serveur compromis</h2>
+      <div class="big" id="ofinal">0</div>
+      <p id="ostats"></p>
+      <p id="otip" class="small"></p>
+      <button id="again">Rejouer</button>
+    </div>
+  </div>
+  <div class="ov" id="pause" hidden>
+    <div class="card"><h2>Pause</h2><p>Le trafic attend sagement.</p><button id="resume">Reprendre</button></div>
+  </div>
+</main>
+<script>
+{
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const GOOD=[['TCP 443','HTTPS'],['UDP 53','DNS'],['TCP 80','HTTP'],['UDP 123','NTP'],['TCP 587','SMTP'],['TCP 993','IMAPS']];
+const BAD=[['TCP 23','Telnet'],['TCP 445','SMB'],['TCP 3389','RDP'],['SYN','flood'],['Port','scan'],['facture','.exe'],['ICMP','flood'],['TCP 4444','reverse shell']];
+const TIPS=['Telnet (23) envoie tout en clair : on le remplace par SSH (22).','SMB 445 exposé sur Internet, c\'est la porte d\'entrée de WannaCry.','RDP 3389 ouvert sur le WAN = brute-force garanti. Passe par un VPN.','Un SYN flood remplit la table de connexions semi-ouvertes du serveur.','Le port 4444 est le port par défaut des reverse shells Metasploit.','NTP (UDP 123) synchronise l\'heure : indispensable pour Kerberos et l\'AD.','DNS utilise UDP 53, et TCP 53 pour les transferts de zone.'];
+let W=0,H=0,dpr=1,LANES=4;
+let st=null,best=0,last=0,raf=0,paused=false,running=false,actx=null;
+try{best=+localStorage.getItem('fwr-best')||0}catch(e){}
+$('hi').textContent=best;
+
+function resize(){
+  const r=cv.parentElement.getBoundingClientRect();
+  dpr=Math.min(window.devicePixelRatio||1,2);W=r.width;H=r.height;
+  cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  if(!running)draw();
+}
+const ro=new ResizeObserver(resize);ro.observe(cv.parentElement);
+
+function laneY(i){const top=H*0.12,bot=H*0.92;return top+(bot-top)*(i+.5)/LANES}
+function wallX(){return W-Math.max(90,W*0.14)}
+
+function beep(f,d,type){
+  try{
+    if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();
+    const o=actx.createOscillator(),g=actx.createGain();
+    o.type=type||'square';o.frequency.value=f;g.gain.value=.05;
+    o.connect(g);g.connect(actx.destination);
+    g.gain.exponentialRampToValueAtTime(.0001,actx.currentTime+d);
+    o.start();o.stop(actx.currentTime+d);
+  }catch(e){}
+}
+
+function reset(){
+  st={score:0,combo:1,hp:100,lv:1,blocked:0,passed:0,fp:0,leaks:0,pk:[],fx:[],spawn:0,shake:0,flash:0,t:0};
+  hud();
+}
+function hud(){
+  $('sc').textContent=st.score;$('co').textContent='x'+st.combo;$('lv').textContent=st.lv;
+  const h=$('hp');h.style.width=Math.max(0,st.hp)+'%';
+  h.style.background=st.hp>60?'var(--ok)':st.hp>30?'var(--gold)':'var(--bad)';
+}
+function pick(a){return a[Math.random()*a.length|0]}
+function spawn(){
+  const lane=Math.random()*LANES|0;
+  if(st.pk.some(p=>p.lane===lane&&p.x<60))return;
+  const r=Math.random(),lv=st.lv;
+  let p;
+  if(r<0.04+lv*0.004)p={kind:'patch',l:['PATCH','KB5042'],hp:1};
+  else if(lv>=3&&r<0.10+lv*0.01)p={kind:'ransom',l:['RANSOM','WARE'],hp:3};
+  else if(r<0.52+Math.min(lv*0.02,0.15))p={kind:'bad',l:pick(BAD),hp:1};
+  else p={kind:'good',l:pick(GOOD),hp:1};
+  const big=p.kind==='ransom';
+  p.lane=lane;p.w=big?120:104;p.h=big?54:42;p.x=-p.w;
+  p.v=(70+lv*14+Math.random()*30)*(big?0.6:1)*(W/900+0.4)/1.4;
+  p.hit=0;st.pk.push(p);
+}
+function burst(x,y,c,n){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=60+Math.random()*180;st.fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.6,c})}}
+function text(x,y,s,c){st.fx.push({x,y,txt:s,life:.9,c,vy:-50,vx:0})}
+
+function update(dt){
+  st.t+=dt;
+  st.spawn-=dt;
+  if(st.spawn<=0){spawn();st.spawn=Math.max(0.32,1.25-st.lv*0.09)*(0.6+Math.random()*0.7)}
+  const wx=wallX();
+  for(const p of st.pk){
+    p.x+=p.v*dt;if(p.hit>0)p.hit-=dt;
+    if(p.x+p.w>=wx&&!p.done){
+      p.done=true;const y=laneY(p.lane);
+      if(p.kind==='good'){st.passed++;st.score+=2;text(wx-30,y-30,'+2','#7fd99a')}
+      else if(p.kind==='patch'){text(wx-40,y-30,'patch raté','#ffd166')}
+      else{const d=p.kind==='ransom'?25:10;st.hp-=d;st.leaks++;st.combo=1;st.shake=.3;st.flash=.25;burst(wx,y,'#ff7a3d',18);text(wx-40,y-30,'-'+d+' %','#ff7a3d');beep(110,.25,'sawtooth')}
+    }
+  }
+  st.pk=st.pk.filter(p=>!p.done&&!p.dead);
+  for(const f of st.fx){f.x+=f.vx*dt;f.y+=f.vy*dt;f.life-=dt;if(!f.txt){f.vx*=.92;f.vy*=.92}}
+  st.fx=st.fx.filter(f=>f.life>0);
+  if(st.shake>0)st.shake-=dt;if(st.flash>0)st.flash-=dt;
+  const nl=1+Math.floor(st.blocked/18);
+  if(nl>st.lv){st.lv=nl;text(W/2-60,H/2,'NIVEAU '+nl+(nl===5?' — mode expert':''),'#ffd166');beep(660,.3,'triangle')}
+  hud();
+  if(st.hp<=0)end();
+}
+
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+
+function draw(){
+  ctx.save();
+  ctx.fillStyle='#0c211c';ctx.fillRect(0,0,W,H);
+  if(st&&st.shake>0)ctx.translate((Math.random()-.5)*12,(Math.random()-.5)*12);
+  const wx=wallX();
+  // câbles
+  for(let i=0;i<LANES;i++){
+    const y=laneY(i);
+    ctx.strokeStyle='#17352d';ctx.lineWidth=14;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(wx,y);ctx.stroke();
+    ctx.strokeStyle='#22483d';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,y-5);ctx.lineTo(wx,y-5);ctx.stroke();
+    // flux animé
+    const t=st?st.t:0;ctx.fillStyle='#2d5c4e';
+    for(let x=(t*60)%40;x<wx;x+=40)ctx.fillRect(x,y-1,8,2);
+    ctx.fillStyle='#9fb8ad';ctx.font='500 12px "Chakra Petch",sans-serif';ctx.fillText('WAN '+(i+1),8,y-12);
+  }
+  // mur pare-feu
+  const g=ctx.createLinearGradient(wx-10,0,wx+12,0);
+  g.addColorStop(0,'#ff7a3d00');g.addColorStop(.5,st&&st.flash>0?'#ff7a3dff':'#ff7a3d88');g.addColorStop(1,'#ff7a3d00');
+  ctx.fillStyle=g;ctx.fillRect(wx-10,H*0.06,22,H*0.9);
+  ctx.fillStyle='#ffb48c';
+  for(let y=H*0.08;y<H*0.94;y+=18)ctx.fillRect(wx-1,y,3,10);
+  // rack serveur
+  const sx=wx+22,sw=W-sx-12,sy=H*0.12,sh=H*0.8;
+  if(sw>30){
+    rr(sx,sy,sw,sh,8);ctx.fillStyle='#081814';ctx.fill();ctx.strokeStyle='#2a5045';ctx.lineWidth=2;ctx.stroke();
+    const units=8,uh=(sh-20)/units;
+    for(let u=0;u<units;u++){
+      const y=sy+10+u*uh;rr(sx+6,y,sw-12,uh-5,4);ctx.fillStyle='#132e27';ctx.fill();
+      const on=st?(Math.sin(st.t*8+u*1.7)>0):true;const hpOk=!st||st.hp>u*12.5;
+      ctx.fillStyle=hpOk?(on?'#7fd99a':'#3e7a55'):'#ff7a3d';
+      ctx.beginPath();ctx.arc(sx+16,y+(uh-5)/2,3,0,7);ctx.fill();
+      ctx.fillStyle='#22483d';ctx.fillRect(sx+26,y+(uh-5)/2-1,Math.max(0,sw-44),2);
+    }
+    ctx.fillStyle='#9fb8ad';ctx.font='700 12px "Chakra Petch",sans-serif';ctx.fillText('SRV-01',sx+6,sy-6);
+  }
+  if(st){
+    const expert=st.lv>=5;
+    for(const p of st.pk){
+      const y=laneY(p.lane)-p.h/2;
+      let fill='#f2ecd9',edge='#cfc6ab',tag=null;
+      if(p.kind==='patch'){fill='#ffd166';edge='#c99a2e'}
+      else if(p.kind==='ransom'){fill='#3a1408';edge='#ff7a3d'}
+      else if(!expert){tag=p.kind==='good'?'#7fd99a':'#ff7a3d'}
+      ctx.fillStyle='rgba(0,0,0,.35)';rr(p.x+3,y+5,p.w,p.h,8);ctx.fill();
+      rr(p.x,y,p.w,p.h,8);ctx.fillStyle=p.hit>0?'#ffffff':fill;ctx.fill();ctx.strokeStyle=edge;ctx.lineWidth=2;ctx.stroke();
+      if(tag){ctx.fillStyle=tag;rr(p.x,y,8,p.h,4);ctx.fill()}
+      ctx.fillStyle=p.kind==='ransom'?'#ffd3bd':'#1a2a24';
+      ctx.font='700 14px "Chakra Petch",sans-serif';ctx.textAlign='center';
+      ctx.fillText(p.l[0],p.x+p.w/2+3,y+p.h/2-3);
+      ctx.font='500 12px "IBM Plex Sans",sans-serif';ctx.fillText(p.l[1],p.x+p.w/2+3,y+p.h/2+12);
+      if(p.kind==='ransom'){for(let i=0;i<p.hp;i++){ctx.fillStyle='#ff7a3d';ctx.fillRect(p.x+p.w/2-18+i*14,y-8,10,4)}}
+      ctx.textAlign='start';
+    }
+    for(const f of st.fx){
+      ctx.globalAlpha=Math.max(0,f.life/.9);ctx.fillStyle=f.c;
+      if(f.txt){ctx.font='700 18px "Chakra Petch",sans-serif';ctx.fillText(f.txt,f.x,f.y)}
+      else ctx.fillRect(f.x,f.y,4,4);
+    }
+    ctx.globalAlpha=1;
+  }
+  ctx.restore();
+}
+
+function loop(t){
+  const dt=Math.min(.05,(t-last)/1000||0);last=t;
+  if(running&&!paused){update(dt);draw()}
+  if(running)raf=requestAnimationFrame(loop);
+}
+
+function hitAt(x,y){
+  if(!running||paused)return;
+  let best=null;
+  for(const p of st.pk){const py=laneY(p.lane)-p.h/2;
+    if(x>=p.x-8&&x<=p.x+p.w+8&&y>=py-10&&y<=py+p.h+10){if(!best||p.x>best.x)best=p}}
+  if(!best){return}
+  const cy=laneY(best.lane),cx=best.x+best.w/2;
+  if(best.kind==='good'){
+    st.fp++;st.combo=1;st.score=Math.max(0,st.score-15);best.dead=true;st.hp-=3;
+    burst(cx,cy,'#7fd99a',10);text(cx-50,cy-30,'faux positif','#7fd99a');beep(180,.2,'triangle');
+  }else if(best.kind==='patch'){
+    best.dead=true;let n=0;
+    for(const p of st.pk)if(p.kind==='bad'||p.kind==='ransom'){p.dead=true;n++;burst(p.x+p.w/2,laneY(p.lane),'#ffd166',10)}
+    st.blocked+=n;st.score+=n*10*st.combo;st.hp=Math.min(100,st.hp+10);
+    text(cx-40,cy-30,'PATCH +'+n,'#ffd166');beep(880,.3,'triangle');
+  }else{
+    best.hp--;best.hit=.08;
+    if(best.hp<=0){
+      best.dead=true;st.blocked++;const pts=(best.kind==='ransom'?40:10)*st.combo;st.score+=pts;
+      st.combo=Math.min(8,st.combo+(st.blocked%4===0?1:0));
+      burst(cx,cy,'#ff7a3d',best.kind==='ransom'?30:14);text(cx-20,cy-30,'DROP +'+pts,'#ffd166');beep(520+st.combo*60,.08);
+    }else beep(300,.05);
+  }
+  hud();
+}
+cv.addEventListener('pointerdown',e=>{const r=cv.getBoundingClientRect();hitAt(e.clientX-r.left,e.clientY-r.top)});
+
+function start(){
+  reset();$('start').hidden=true;$('over').hidden=true;$('pause').hidden=true;
+  paused=false;running=true;last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop);beep(440,.1,'triangle');
+}
+function end(){
+  running=false;cancelAnimationFrame(raf);draw();
+  const rec=st.score>best;if(rec){best=st.score;try{localStorage.setItem('fwr-best',best)}catch(e){}}
+  $('hi').textContent=best;
+  $('otitle').textContent=rec?'Nouveau record !':'Serveur compromis';
+  $('ofinal').textContent=st.score;
+  $('ostats').textContent=`Niveau ${st.lv} · ${st.blocked} paquets bloqués · ${st.passed} légitimes passés · ${st.fp} faux positifs · ${st.leaks} fuites`;
+  $('otip').textContent='Le savais-tu ? '+pick(TIPS);
+  $('over').hidden=false;$('again').focus();
+}
+function togglePause(){
+  if(!running)return;paused=!paused;$('pause').hidden=!paused;
+  if(!paused)last=performance.now();
+}
+$('go').addEventListener('click',start);
+$('again').addEventListener('click',start);
+$('resume').addEventListener('click',togglePause);
+document.addEventListener('keydown',e=>{if(e.key==='p'||e.key==='P'||e.key==='Escape')togglePause()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&running&&!paused)togglePause()});
+resize();
+}
+</script>
+</body>
+</html>
